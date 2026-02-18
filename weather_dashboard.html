@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Weather Dashboard </title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    * { box-sizing: border-box; font-family: 'Segoe UI', Tahoma, sans-serif; }
+    body { margin: 0; background: #f3f6fb; }
+
+    .app { display: grid; grid-template-columns: 320px 1fr; min-height: 100vh; }
+
+    .sidebar {
+      background: linear-gradient(180deg, #78a7d8, #5f8fc7);
+      color: white;
+      padding: 25px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .search {
+      background: rgba(255,255,255,0.25);
+      border: none;
+      padding: 12px;
+      border-radius: 12px;
+      color: #ffffff;
+      font-size: 14px;
+      outline: none;
+      width: 100%;
+    }
+
+    .search option {
+      color: #333;
+      background: #ffffff;
+    }
+
+    .temp { font-size: 64px; font-weight: 300; margin: 20px 0 10px; }
+    .condition { opacity: 0.9; margin-bottom: 10px; }
+    .meta { opacity: 0.8; font-size: 14px; }
+
+    .main { padding: 25px; }
+
+    .chart-card {
+      background: white;
+      border-radius: 18px;
+      padding: 20px;
+      box-shadow: 0 6px 18px rgba(0,0,0,0.08);
+      margin-bottom: 20px;
+    }
+
+    .highlight {
+      background: white;
+      border-radius: 18px;
+      padding: 20px;
+      box-shadow: 0 6px 18px rgba(0,0,0,0.08);
+      text-align: center;
+    }
+
+    .highlights {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 18px;
+    }
+
+    .title { font-weight: 600; margin-bottom: 12px; color: #333; }
+    canvas { max-height: 200px; width: 100% !important; }
+
+    .city-badge {
+      display: inline-block;
+      background: rgba(255,255,255,0.2);
+      border-radius: 30px;
+      padding: 6px 16px;
+      margin: 8px 6px 0 0;
+      font-size: 0.9rem;
+      color: white;
+    }
+
+    /* small aqi bubble footnote */
+    .bubble-note {
+      font-size: 12px; 
+      color: #3a5a7a; 
+      margin-top: 5px;
+      opacity: 0.8;
+    }
+
+    @media (max-width: 900px) {
+      .app { grid-template-columns: 1fr; }
+      .sidebar { text-align: center; }
+      .temp { font-size: 52px; }
+    }
+  </style>
+</head>
+<body>
+<div class="app">
+
+  <!-- SIDEBAR original deep blue -->
+  <div class="sidebar">
+    <div>
+      <select id="citySelect" class="search">
+        <option value="Mumbai">Mumbai</option>
+        <option value="Pune">Pune</option>
+        <option value="Delhi">Delhi</option>
+      </select>
+
+      <div class="temp" id="temp">--°C</div>
+      <div class="condition" id="condition">Loading...</div>
+      <div class="meta" id="dateTime"></div>
+
+      <div style="margin-top: 30px; border-top: 1px solid rgba(255,255,255,0.2); padding-top: 15px;">
+        <div style="font-size: 13px; opacity:0.8; margin-bottom: 8px;">🌡️quick compare</div>
+        <div id="cityBadgeContainer"></div>
+      </div>
+    </div>
+    <div class="meta">Weather Dashboard •Live API</div>
+  </div>
+
+  <!-- MAIN -->
+  <div class="main">
+
+    <!-- city comparison bar (original bright colors) -->
+    <div class="chart-card">
+      <div class="title">City temperature comparison</div>
+      <canvas id="cityTempChart"></canvas>
+    </div>
+
+    <!-- original temperature line (classic blue) -->
+    <div class="chart-card">
+      <div class="title">Today's temperature (selected city)</div>
+      <canvas id="tempChart"></canvas>
+    </div>
+
+    <!-- HIGHLIGHTS – original colors except AIR QUALITY now as BUBBLE CHART -->
+    <div class="highlights">
+      <div class="highlight"><div class="title">Humidity</div><canvas id="humidityChart"></canvas></div>
+      <div class="highlight"><div class="title">Wind Status</div><canvas id="windChart"></canvas></div>
+      
+      <!-- AIR QUALITY – now as BUBBLE CHART (scatter plot with variable size) -->
+      <div class="highlight" style="position: relative;">
+        <div class="title">Air Quality</div>
+        <canvas id="aqiBubbleChart" style="max-height: 160px;"></canvas>
+        <div id="bubbleLegend" class="bubble-note">co:⬤ | no:⬤ | no₂:⬤ | o₃:⬤ | pm₂.₅:⬤</div>
+        <div style="font-size: 13px; margin-top: 6px; color: #1d3e5e;">AQI <span id="aqiCategory">--</span></div>
+      </div>
+
+      <!-- visibility: original greenish bar -->
+      <div class="highlight"><div class="title">Visibility</div><canvas id="visibilityChart"></canvas></div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+const API_KEY = "ef3e875de84e75445f8de8fda7d74ac7";
+
+const cities = {
+  Mumbai: { lat: 19.0760, lon: 72.8777 },
+  Pune: { lat: 18.5204, lon: 73.8567 },
+  Delhi: { lat: 28.7041, lon: 77.1025 }
+};
+
+// ----- CHARTS INIT (restoring previous colors exactly) -----
+
+// 1) main temperature line 
+const tempCtx = document.getElementById('tempChart').getContext('2d');
+const tempChart = new Chart(tempCtx, {
+  type: 'line',
+  data: {
+    labels: ['12 PM','3 PM','6 PM','9 PM'],
+    datasets: [{
+      data: [0,0,0,0],
+      borderColor: '#5f8fc7',
+      backgroundColor: 'rgba(95,143,199,0.15)',
+      fill: true,
+      tension: 0.4,
+      borderWidth: 3
+    }]
+  },
+  options: { plugins:{ legend:{ display:false } }, maintainAspectRatio: true }
+});
+
+// bar
+const cityCompareCtx = document.getElementById('cityTempChart').getContext('2d');
+const cityCompareChart = new Chart(cityCompareCtx, {
+  type: 'bar',
+  data: {
+    labels: ['Mumbai', 'Pune', 'Delhi'],
+    datasets: [{
+      label: 'Temperature (°C)',
+      data: [0, 0, 0],
+     
+      borderRadius: 8,
+    }]
+  },
+  options: {
+    plugins: { legend: { display: false } },
+    scales: { y: { beginAtZero: false, title: { display: true, text: '°C' } } }
+  }
+});
+
+// 3) humidity
+const humidityChart = new Chart(document.getElementById('humidityChart'), {
+  type: 'bar',
+  data:{ labels:['Humidity'], datasets:[{ data:[0] }] },
+  options:{ plugins:{legend:{display:false}}, scales:{ y:{ max:100 } }, maintainAspectRatio:true }
+});
+
+// 4) wind doughnut
+const windChart = new Chart(document.getElementById('windChart'), {
+  type:'doughnut',
+  data:{ datasets:[{ data:[0,10], borderWidth:0 }] },
+  options:{ cutout:'70%', plugins:{legend:{display:false}}, maintainAspectRatio:true }
+});
+
+// 5) NEW BUBBLE 
+const bubbleCtx = document.getElementById('aqiBubbleChart').getContext('2d');
+const bubbleChart = new Chart(bubbleCtx, {
+  type: 'scatter',
+  data: {
+    datasets: [{
+      label: 'CO',
+      data: [{ x: 1, y: 5 }],
+      backgroundColor: '#5f8fc7',
+      pointRadius: 12,
+      pointHoverRadius: 15
+    }, {
+      label: 'NO',
+      data: [{ x: 2, y: 4 }],
+      backgroundColor: '#4ECDC4',
+      pointRadius: 8
+    }, {
+      label: 'NO₂',
+      data: [{ x: 3, y: 6 }],
+      backgroundColor: '#FFD166',
+      pointRadius: 14
+    }, {
+      label: 'O₃',
+      data: [{ x: 4, y: 3 }],
+      backgroundColor: '#FF9F1C',
+      pointRadius: 10
+    }, {
+      label: 'PM2.5',
+      data: [{ x: 5, y: 7 }],
+      backgroundColor: '#E76F51',
+      pointRadius: 18
+    }]
+  },
+  options: {
+    responsive: true,
+    maintainAspectRatio: true,
+    plugins: {
+      legend: { display: false },
+      tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${ctx.raw.y} µg/m³` } }
+    },
+    scales: {
+      x: { display: true, title: { display: true, text: 'pollutant index' }, min: 0, max: 6, grid: { display: false } },
+      y: { beginAtZero: true, title: { display: true, text: 'µg/m³' }, grid: { color: '#e1ecf5' } }
+    },
+    elements: { point: { borderWidth: 1, borderColor: '#ffffff' } }
+  }
+});
+
+// 6) visibility 
+const visibilityChart = new Chart(document.getElementById('visibilityChart'), {
+  type:'bar',
+  data:{ labels:['Visibility'], datasets:[{ data:[0], borderRadius:10 }] },
+  options:{ indexAxis:'y', plugins:{legend:{display:false}}, scales:{ x:{ max:20 }, y:{ display:false } }, maintainAspectRatio:true }
+});
+
+
+async function fetchAllCitiesWeather() {
+  const promises = Object.entries(cities).map(async ([name, coords]) => {
+    try {
+      const res = await fetch(`https://api.openweathermap.org/data/2.5/weather?lat=${coords.lat}&lon=${coords.lon}&units=metric&appid=${API_KEY}`);
+      const data = await res.json();
+      return { name, temp: data?.main?.temp ?? null, condition: data?.weather?.[0]?.main ?? '?' };
+    } catch { return { name, temp: null, condition: '?' }; }
+  });
+
+  const results = await Promise.all(promises);
+  const cityTemps = {};
+  results.forEach(r => { if (r.temp !== null) cityTemps[r.name] = { temp: r.temp, condition: r.condition }; });
+
+  const m = cityTemps['Mumbai']?.temp ?? 0;
+  const p = cityTemps['Pune']?.temp ?? 0;
+  const d = cityTemps['Delhi']?.temp ?? 0;
+  cityCompareChart.data.datasets[0].data = [m, p, d];
+  cityCompareChart.update();
+
+  const badgeDiv = document.getElementById('cityBadgeContainer');
+  badgeDiv.innerHTML = '';
+  Object.entries(cities).forEach(([name]) => {
+    const t = cityTemps[name]?.temp;
+    const cond = cityTemps[name]?.condition ?? '--';
+    badgeDiv.innerHTML += `<span class="city-badge">${name}: ${t !== undefined ? Math.round(t)+'°C' : '--'} · ${cond}</span>`;
+  });
+  return cityTemps;
+}
+
+
+async function fetchWeather(city) {
+  const { lat, lon } = cities[city];
+  try {
+    const weather = await fetch(`https://api.openweathermap.org/data/2.5/weather?lat=${lat}&lon=${lon}&units=metric&appid=${API_KEY}`).then(r => r.json());
+    const aqiData = await fetch(`https://api.openweathermap.org/data/2.5/air_pollution?lat=${lat}&lon=${lon}&appid=${API_KEY}`).then(r => r.json());
+    updateSelectedUI(weather, aqiData);
+    fetchAllCitiesWeather();
+  } catch {
+    document.getElementById('condition').textContent = "Error loading data";
+    fetchAllCitiesWeather();
+  }
+}
+
+function updateSelectedUI(weather, aqiData) {
+  const temp = weather?.main?.temp ?? 0;
+  const humidity = weather?.main?.humidity ?? 0;
+  const wind = weather?.wind?.speed ?? 0;
+  const visibility = (weather?.visibility ?? 0) / 1000;
+  const condition = weather?.weather?.[0]?.main ?? "Unknown";
+  
+
+  const components = aqiData?.list?.[0]?.components;
+  const aqi = aqiData?.list?.[0]?.main?.aqi ?? 1;   
+
+  document.getElementById('temp').textContent = Math.round(temp) + "°C";
+  document.getElementById('condition').textContent = condition;
+
+  tempChart.data.datasets[0].data = [temp-2, temp-1, temp, temp-1.5];
+  tempChart.update();
+
+  humidityChart.data.datasets[0].data = [humidity];
+  humidityChart.update();
+
+  const windNorm = Math.min(wind, 10);
+  windChart.data.datasets[0].data = [windNorm, 10 - windNorm];
+  windChart.update();
+
+  // --- BUBBLE CHART update with real pollutant values (or fallbacks)
+  const co = components?.co ? Math.min(components.co / 500, 20) : 4;        
+  const no = components?.no ? Math.min(components.no, 15) : 2.5;
+  const no2 = components?.no2 ? Math.min(components.no2, 30) : 8;
+  const o3 = components?.o3 ? Math.min(components.o3, 40) : 12;
+  const pm2_5 = components?.pm2_5 ? Math.min(components.pm2_5, 50) : 10;
+
+  // update bubble dataset: x positions fixed (1..5), y = scaled conc, radius = scaled
+  bubbleChart.data.datasets[0].data = [{ x: 1, y: co }];
+  bubbleChart.data.datasets[1].data = [{ x: 2, y: no }];
+  bubbleChart.data.datasets[2].data = [{ x: 3, y: no2 }];
+  bubbleChart.data.datasets[3].data = [{ x: 4, y: o3 }];
+  bubbleChart.data.datasets[4].data = [{ x: 5, y: pm2_5 }];
+  
+  // adjust point radii based on value (min radius 8, max 26)
+  bubbleChart.data.datasets[0].pointRadius = Math.max(8, Math.min(22, 6 + co * 0.8));
+  bubbleChart.data.datasets[1].pointRadius = Math.max(8, Math.min(22, 6 + no * 0.9));
+  bubbleChart.data.datasets[2].pointRadius = Math.max(8, Math.min(22, 6 + no2 * 0.5));
+  bubbleChart.data.datasets[3].pointRadius = Math.max(8, Math.min(22, 6 + o3 * 0.4));
+  bubbleChart.data.datasets[4].pointRadius = Math.max(8, Math.min(26, 8 + pm2_5 * 0.5));
+  
+  bubbleChart.update();
+
+  const aqiNames = ['good', 'moderate', 'poor', 'very poor', 'severe'];
+  document.getElementById('aqiCategory').innerText = `${aqiNames[aqi-1]} (${aqi}/5)`;
+
+  // visibility
+  visibilityChart.data.datasets[0].data = [Math.min(visibility, 20)];
+  visibilityChart.update();
+}
+
+// ----- event & init -----
+document.getElementById('citySelect').addEventListener('change', (e) => fetchWeather(e.target.value));
+
+function updateTime(){
+  document.getElementById('dateTime').textContent = new Date().toLocaleString();
+}
+setInterval(updateTime,1000);
+updateTime();
+
+// start with Mumbai
+fetchWeather('Mumbai');
+
+
+setInterval(() => {
+  const currentCity = document.getElementById('citySelect').value;
+  fetchAllCitiesWeather();
+  fetchWeather(currentCity);
+}, 300000);
+</script>
+</body>
+</html>
